@@ -1,127 +1,155 @@
 import numpy as np
-from utils.cbf_triggers import gamma_min_cbf
 
 
 class ETGatekeeper:
-    def __init__(
-        self,
-        model,
-        nominal_controller,
-        backup_controller,
-        env,
-        dt,
-        backup_horizon=1.5,
-        nominal_horizon=1.5,
-        horizon_discount=0.1,
-        k_alpha=1.0,
-        cbf_margin=0.10,
-        gamma_off=0.2,     # hysteresis off threshold
-        min_awake_time=0.2 # seconds
-    ):
+    def __init__(self, model, nominal_controller, backup_controller, env, dt,
+                 nominal_horizon=1.5, horizon_discount=0.1,
+                 safe_margin=0.15, delta_S=0.3,
+                 a_emp=1.0, b_emp=2.0, L_hC=1.0, L_hS=1.0):
         self.model = model
         self.nominal = nominal_controller
         self.backup = backup_controller
         self.env = env
-        self.dt = dt
-
-        self.backup_horizon = backup_horizon
-        self._backup_horizon_from_mpc = self.backup.N * self.dt
-        if abs(self.backup_horizon - self._backup_horizon_from_mpc) > 1e-9:
-            self.backup_horizon = self._backup_horizon_from_mpc
-
+        self.dt = dt          # control period δt
         self.nominal_horizon = nominal_horizon
         self.horizon_discount = horizon_discount
+        self.safe_margin = safe_margin
+        self.delta_S = delta_S
+        self.a_emp = a_emp
+        self.b_emp = b_emp
+        self.L_hC = L_hC
+        self.L_hS = L_hS
 
-        self.k_alpha = k_alpha
-        self.cbf_margin = cbf_margin
-        self.gamma_off = gamma_off
-        self.min_awake_steps = int(np.ceil(min_awake_time / dt))
+        # Committed trajectory bookkeeping
+        self._com_traj   = None   # list of 4D states
+        self._Ts_star_k  = 0      # T*_S in steps at last event
+        self._event_k    = None   # step index of last event
 
-        self.awake = False
-        self.awake_count = 0
+    # ── helpers ──────────────────────────────────────────────────────────────
+
+    # def _beta(self, r, tau):
+    #     return self.C_emp * np.exp(self.L_emp * tau) * r
+
+    def _rho(self, r, tau):
+        return r + self.a_emp * tau * r + self.b_emp * tau   # = (1 + a*tau)*r + b*tau
+    
+    def _h_C(self, x, i):
+        tau = i * self.dt
+        return self.env.min_signed_distance(x)[0] - self.safe_margin - self.b_emp * tau
+
+    def _h_S(self, x, i):
+        tau = i * self.dt
+        return self.env.min_signed_distance(x)[0] - self.safe_margin - self.delta_S - self.b_emp * tau
 
     def _candidate_valid(self, x0, goal_xy, Ts_steps):
         x = np.array(x0, dtype=float)
-
-        # Nominal part
-        for _ in range(Ts_steps):
+        for i in range(Ts_steps):
             u = self.nominal.compute_control(x, goal_xy)
             x = self.model.step(x, u)
-            if self.env.in_collision(x, margin=0.0):
-                return False
-
-        # Backup part: one MPC solve at switching state, open-loop rollout (no re-solve per dt)
-        x_sw = np.array(x, dtype=float)
+            if self._h_C(x, i + 1) < 0:
+                return False, None
         try:
-            U_seq = self.backup.solve_full_sequence(x_sw, goal_xy)
+            U_seq = self.backup.solve_full_sequence(x, goal_xy)
         except Exception:
-            return False
-
-        Tb_steps = int(np.ceil(self.backup_horizon / self.dt))
-        N_mpc = self.backup.N
-        for k in range(Tb_steps):
-            uk = U_seq[min(k, N_mpc - 1)]
-            x = self.model.step(x, uk)
-            if self.env.in_collision(x, margin=0.0):
-                return False
-
-        return True
+            return False, None
+        for i in range(self.backup.N):
+            x = self.model.step(x, U_seq[i])
+            if self._h_C(x, Ts_steps + i + 1) < 0:
+                return False, None
+        if self._h_S(x, Ts_steps + self.backup.N) < 0:
+            return False, None
+        return True, U_seq
 
     def _find_Ts_star(self, x, goal_xy):
-        max_steps = int(np.ceil(self.nominal_horizon / self.dt))
-        disc = max(1, int(np.ceil(self.horizon_discount / self.dt)))
+        max_s = int(round(self.nominal_horizon / self.dt))
+        disc  = max(1, int(round(self.horizon_discount / self.dt)))
+        for Ts in range(max_s, -1, -disc):
+            valid, U_seq = self._candidate_valid(x, goal_xy, Ts)
+            if valid:
+                return Ts, U_seq
+        return 0, None
 
-        for Ts_steps in range(max_steps, -1, -disc):
-            if self._candidate_valid(x, goal_xy, Ts_steps):
-                return Ts_steps
-        return 0
+    def _build_committed_traj(self, x, goal_xy, Ts_steps, U_seq):
+        """Simulate and store the full committed trajectory."""
+        traj = [np.array(x, dtype=float)]
+        state = np.array(x, dtype=float)
+        for _ in range(Ts_steps):
+            u = self.nominal.compute_control(state, goal_xy)
+            state = self.model.step(state, u)
+            traj.append(state.copy())
+        if U_seq is not None:
+            for i in range(self.backup.N):
+                state = self.model.step(state, U_seq[i])
+                traj.append(state.copy())
+        return traj
 
-    def _event_trigger(self, x, u_nom):
-        gamma_min, h_min, _ = gamma_min_cbf(
-            x=x,
-            u_nom=u_nom,
-            obstacles=self.env.obstacles,
-            robot_radius=self.env.robot_radius,
-            margin=self.cbf_margin,
-            k_alpha=self.k_alpha
-        )
-        return gamma_min, h_min
+    def _run_event(self, k, x, goal_xy):
+        Ts_star, U_seq = self._find_Ts_star(x, goal_xy)
+        self._com_traj  = self._build_committed_traj(x, goal_xy, Ts_star, U_seq)
+        self._Ts_star_k = Ts_star
+        self._event_k   = k
+        return Ts_star, U_seq
 
-    def compute_control(self, x, goal_xy):
-        u_nom = self.nominal.compute_control(x, goal_xy)
-        gamma_min, h_min = self._event_trigger(x, u_nom)
+    # ── event conditions ─────────────────────────────────────────────────────
 
-        # Wake logic
-        if not self.awake and gamma_min <= 0.0:
-            self.awake = True
-            self.awake_count = 0
+    def _T_rem(self, k):
+        """Remaining switching time in seconds."""
+        elapsed = k - self._event_k
+        self._T_rem_k = max(self._Ts_star_k - elapsed, 0) * self.dt
+        return self._T_rem_k
 
-        # Sleep logic with hysteresis + dwell
-        if self.awake:
-            self.awake_count += 1
-            if self.awake_count >= self.min_awake_steps and gamma_min >= self.gamma_off:
-                self.awake = False
+    def _psi_safe(self, k, x):
+        elapsed = k - self._event_k
+        T_rem_steps = max(self._Ts_star_k - elapsed, 0)
+        total_steps = T_rem_steps + self.backup.N
 
-        # Dormant => nominal only
-        if not self.awake:
-            info = {"mode": "nominal-dormant", "gamma_min": gamma_min, "h_min": h_min, "Ts_star": None}
-            return u_nom, info
+        return np.inf
 
-        # Awake => run gatekeeper search
-        Ts_star = self._find_Ts_star(x, goal_xy)
-        if Ts_star > 0:
-            info = {"mode": "nominal-awake", "gamma_min": gamma_min, "h_min": h_min, "Ts_star": Ts_star}
-            return u_nom, info
+        if elapsed >= len(self._com_traj):
+            return -1.0  # safeguard: should not happen if horizon event works
 
-        # u_b = self.backup.solve(
-        #     x0=x,
-        #     goal_xy=goal_xy,
-        #     obstacles=self.env.obstacles,
-        #     robot_radius=self.env.robot_radius,
-        #     safe_margin=self.cbf_margin
-        # )
+        D = np.linalg.norm(x - self._com_traj[elapsed])
+        suffix = self._com_traj[elapsed: elapsed + total_steps + 1]
 
-        u_b = self.backup.solve(x0=x, goal_xy=goal_xy)
+        if len(suffix) < total_steps + 1:
+            return -1.0  # committed traj too short
 
-        info = {"mode": "backup", "gamma_min": gamma_min, "h_min": h_min, "Ts_star": 0}
-        return u_b, info
+        self.psi = np.inf
+        for i, x_com in enumerate(suffix[:-1]):
+            tau = i * self.dt
+            self.psi = min(self.psi, self._h_C(x_com, i) - self.L_hC * self._rho(D, tau))
+
+        tau_term = total_steps * self.dt
+        self.psi = min(self.psi, self._h_S(suffix[-1], total_steps) - self.L_hS * self._rho(D, tau_term))
+        return self.psi
+
+    # ── main entry point ─────────────────────────────────────────────────────
+
+    def compute_control(self, k, x, goal_xy):
+        """k: integer step index (must be passed from simulation loop)."""
+
+        # ── Event active ──────────────────────────────────────────────────
+        is_initial  = self._com_traj is None
+        horizon_evt = (not is_initial) and (self._T_rem(k) <= self.dt)
+        psi_evt     = (not is_initial) and (not horizon_evt) and (self._psi_safe(k, x) <= 0)
+
+        if is_initial or horizon_evt or psi_evt:
+            trigger = "init" if is_initial else ("horizon" if horizon_evt else "psi_safe")
+            Ts_star, U_seq = self._run_event(k, x, goal_xy)
+
+            if Ts_star > 0:
+                u = self.nominal.compute_control(x, goal_xy)
+                return u, {"mode": "nominal-event", "Ts_star": Ts_star,
+                           "event": True, "trigger": trigger, "T_rem": self._T_rem(k), "psi_safe": self._psi_safe(k, x)}
+            else:
+                # Apply u*_0 from the validated candidate — do NOT re-solve
+                u_b = np.array(U_seq[0], dtype=float) if U_seq is not None \
+                      else self.backup.solve(x, goal_xy)
+                return u_b, {"mode": "backup", "Ts_star": 0,
+                             "event": True, "trigger": trigger, "T_rem": self._T_rem(k),
+                            "psi_safe": self._psi_safe(k, x)}
+
+        # ── Event inactive ────────────────────────────────────────────────
+        u = self.nominal.compute_control(x, goal_xy)
+        return u, {"mode": "nominal-inactive", "Ts_star": self._Ts_star_k,
+                   "event": False, "T_rem": self._T_rem(k), "psi_safe": self._psi_safe(k, x)}

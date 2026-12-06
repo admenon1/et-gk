@@ -2,7 +2,7 @@ import numpy as np
 
 
 class CircleObstacleField:
-    def __init__(self, obstacles, robot_radius=0.25):
+    def __init__(self, obstacles, robot_radius=0.1):
         """
         obstacles: list of dicts [{"cx":..., "cy":..., "r":...}, ...]
         """
