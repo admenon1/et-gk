@@ -30,3 +30,4 @@ dist/
 outputs/
 *.gif
 *.mp4
+!docs/assets/*.mp4

@@ -57,6 +57,18 @@ python main_sim.py --algo et_gk
 
 ---
 
+## Paper website
+
+The static paper website is in `docs/`. Regenerate its simulation figures and video with:
+
+```bash
+python scripts/generate_website_assets.py
+```
+
+This asset-generation step additionally requires Pillow and FFmpeg.
+
+---
+
 ## Metrics printed at the end
 
 After the run, `main_sim.py` prints:
@@ -103,9 +115,16 @@ et-gk/
 │   ├── backup_mpc.py
 │   ├── et_gatekeeper.py
 │   └── tt_gatekeeper.py
+├── scripts/
+│   ├── benchmark.py
+│   ├── fit_rho.py
+│   └── generate_website_assets.py
+├── docs/
+│   ├── index.html
+│   ├── styles.css
+│   └── assets/
 └── utils/
     ├── environment.py
-    ├── cbf_triggers.py
     └── plotting.py
 ```
 

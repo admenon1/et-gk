@@ -1,0 +1,245 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+
+  <title>Event-Triggered Gatekeeper</title>
+  <meta
+    name="description"
+    content="Event-Triggered gatekeeper for Computationally Efficient Backup-Based Safety Filtering."
+  >
+  <link rel="stylesheet" href="styles.css">
+</head>
+
+<body>
+  <main>
+    <header class="paper-header">
+      <h1>
+        Event-Triggered gatekeeper for Computationally Efficient
+        Backup-Based Safety Filtering
+      </h1>
+
+      <p class="authors">
+        <a href="https://aswin-d-menon.github.io">Aswin D. Menon<sup>1</sup></a>,
+        <a href="https://www.taekyung.me/">Taekyung Kim<sup>2</sup></a>,
+        Dimitra Panagou<sup>1,2</sup>
+      </p>
+
+      <p class="affiliations">
+        <sup>1</sup>Department of Aerospace Engineering,
+        University of Michigan<br>
+        <sup>2</sup>Department of Robotics,
+        University of Michigan
+      </p>
+
+      <p class="review-status">Under review at 2027 American Control Conference (ACC 2027)</p>
+
+      <p class="links">
+        <a href="https://github.com/admenon1/et-gk">Code</a>
+      </p>
+    </header>
+
+    <figure class="hero-figure">
+      <video
+        autoplay
+        muted
+        loop
+        playsinline
+        controls
+        preload="metadata"
+        poster="assets/et-gk-hero-poster.webp"
+        aria-label="Event-Triggered gatekeeper navigation simulation"
+      >
+        <source src="assets/et-gk-hero.mp4" type="video/mp4">
+        Your browser does not support embedded video.
+      </video>
+      <figcaption>
+        ET-GK navigation in a cluttered environment. Blue segments denote
+        event-inactive nominal execution, orange markers denote event-active
+        instants, and red markers denote backup control.
+      </figcaption>
+    </figure>
+
+    <figure class="hero-figure">
+      <img
+        src="assets/et-gk-framework.svg"
+        alt="Framework of event-triggered gatekeeper"
+        loading="lazy"
+      >
+      <figcaption>
+        Schematic of event-active search, event-inactive reuse, and the next ET-GK trigger.
+      </figcaption>
+    </figure>
+
+    <section aria-labelledby="overview-heading">
+      <h2 id="overview-heading">Overview</h2>
+
+      <p>
+        Backup-based safety filters protect a potentially unsafe nominal
+        controller by verifying that a backup maneuver can still return the
+        system to safety. The standard gatekeeper repeats this verification
+        at every sampling instant by searching over candidate switching times.
+        For each candidate, it rolls out the nominal policy followed by the
+        backup policy and checks both safety and terminal conditions.
+      </p>
+
+      <p>
+        For nonlinear systems subject to state and input constraints, the
+        backup trajectory may instead be generated online through a
+        constrained optimal control problem. As a result, these repeated rollouts can dominate the control
+        computation. Event-Triggered gatekeeper (ET-GK) introduces an
+        event-triggered revalidation rule: it reuses the most recently
+        certified nominal-backup trajectory and executes a new switching-time
+        search only when the remaining time until the switching instant approaches zero. 
+        The method preserves safety and recursive
+        feasibility between searches under the stated disturbance-deviation
+        bound.
+      </p>
+    </section>
+
+    <section aria-labelledby="method-heading">
+      <h2 id="method-heading">Method</h2>
+
+      <figure>
+        <img
+          src="assets/et-gk-method.svg"
+          alt="Schematic of event-active search, event-inactive reuse, and the next ET-GK trigger"
+          loading="lazy"
+        >
+        <figcaption>
+          At an event-active instant, ET-GK computes and stores a valid
+          nominal-backup trajectory. The search is bypassed while the remaining
+          switching time is greater than one sampling interval, and is
+          re-executed when that condition is no longer satisfied.
+        </figcaption>
+      </figure>
+
+      <dl class="method-list">
+        <div>
+          <dt>Event-active step</dt>
+          <dd>
+            Execute the disturbance-robust switching-time search and store the
+            resulting committed trajectory and maximal valid switching time.
+          </dd>
+        </div>
+        <div>
+          <dt>Event-inactive step</dt>
+          <dd>
+            Continue the committed nominal portion without repeating the
+            switching-time search while
+            <i>T</i><sup>rem</sup><sub>S</sub> &gt; &Delta;<i>t</i>.
+          </dd>
+        </div>
+        <div>
+          <dt>Event-active step</dt>
+          <dd>
+            Recompute the switching time when the remaining time until the switching 
+            instant approaches zero. Apply the backup controller when no
+            positive safe switching time remains.
+          </dd>
+        </div>
+      </dl>
+    </section>
+
+    <section aria-labelledby="comparison-heading">
+      <h2 id="comparison-heading">Closed-loop comparison</h2>
+
+      <p>
+        TT-GK and ET-GK produce closely matched collision-free trajectories.
+        The principal difference is computational: TT-GK performs the
+        switching-time search at every step, whereas ET-GK bypasses the search
+        throughout event-inactive intervals.
+      </p>
+
+      <div class="comparison">
+        <figure>
+          <img
+            src="assets/tt-gk-trajectory.svg"
+            alt="Time-Triggered gatekeeper closed-loop trajectory"
+            loading="lazy"
+          >
+          <figcaption>Time-Triggered gatekeeper (TT-GK)</figcaption>
+        </figure>
+
+        <figure>
+          <img
+            src="assets/et-gk-trajectory.svg"
+            alt="Event-Triggered gatekeeper closed-loop trajectory"
+            loading="lazy"
+          >
+          <figcaption>Event-Triggered gatekeeper (ET-GK)</figcaption>
+        </figure>
+      </div>
+
+      <figure style="text-align: center;">
+        <img
+          src="assets/et-gk-cpu_times_avg.svg"
+          alt="CPU time comparison between TT-GK and ET-GK"
+          loading="lazy"
+          style="width: 50%; height: auto; display: block; margin: 0 auto;"
+        >
+        <figcaption>CPU time comparison between TT-GK and ET-GK</figcaption>
+      </figure>
+    </section>
+
+    <section aria-labelledby="results-heading">
+      <h2 id="results-heading">Computational results</h2>
+
+      <p>
+        Across 100 randomized simulations, ET-GK reduced the mean number of
+        switching-time searches by approximately <strong>83.5%</strong> and
+        reduced mean per-step computation time by approximately
+        <strong>44.0%</strong>, while maintaining comparable minimum clearance
+        and backup-controller usage.
+      </p>
+
+      <div class="table-wrapper" tabindex="0">
+        <table>
+          <thead>
+            <tr>
+              <th scope="col">Method</th>
+              <th scope="col">Minimum clearance (m)</th>
+              <th scope="col">Backup usage (%)</th>
+              <th scope="col"><i>T</i><sup>*</sup><sub>S,w</sub> searches</th>
+              <th scope="col">Mean CPU (ms)</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <th scope="row">TT-GK</th>
+              <td>0.346</td>
+              <td>13.517</td>
+              <td>206.351</td>
+              <td>84.529</td>
+            </tr>
+            <tr>
+              <th scope="row">ET-GK</th>
+              <td>0.352</td>
+              <td>13.594</td>
+              <td>34.360</td>
+              <td>47.359</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- <section aria-labelledby="citation-heading">
+      <h2 id="citation-heading">BibTeX</h2>
+      <pre><code>@unpublished{menon2026eventtriggered,
+  author = {Menon, Aswin D. and Kim, Taekyung and Panagou, Dimitra},
+  title  = {Event-Triggered gatekeeper for Computationally Efficient
+            Backup-Based Safety Filtering},
+  note   = {Under review},
+  year   = {2026}
+}</code></pre>
+    </section> -->
+  </main>
+
+  <footer>
+    University of Michigan
+  </footer>
+</body>
+</html>
