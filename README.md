@@ -41,3 +41,13 @@ python scripts/benchmark.py --n_trials 10 --n_obs 3 --seed 42
 ```
 
 Add `--no_plot` to print the summary without saving a figure for each trial.
+
+## Fit the disturbance bound
+
+Run the offline fit to estimate the empirical disturbance-bound coefficient:
+
+```bash
+python scripts/fit_rho.py
+```
+
+Copy the printed `b_emp` value into the configuration near the top of `main_sim.py`. Add `--plot` to also save the fitted bound visualization as `rho_fit.png`.
